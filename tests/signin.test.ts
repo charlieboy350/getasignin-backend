@@ -229,3 +229,12 @@ describe('captcha and location', () => {
     lookup.mockRestore();
   });
 });
+
+describe('profile messages', () => {
+  it('says which fields are required instead of type errors', async () => {
+    const { profileSchemaFor } = await import('../src/modules/signin/profile.js');
+    const result = profileSchemaFor({ name: 'first_last', gender: false, dateOfBirth: 'year', mobileNumber: true, avatar: false, geolocation: false }).safeParse({});
+    expect(result.success).toBe(false);
+    expect(result.error!.issues.map((i) => i.message)).toEqual(['First name is required', 'Last name is required', 'Birth year is required', 'Mobile number is required']);
+  });
+});

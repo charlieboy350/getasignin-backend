@@ -14,12 +14,12 @@ export function parse<T extends z.ZodType>(schema: T, data: unknown): z.infer<T>
 }
 
 export const emailSchema = z
-  .string()
+  .string({ error: 'Email is required' })
   .trim()
   .toLowerCase()
   .pipe(z.email('Enter a valid email address').max(254));
 
 export const nameSchema = (label: string) =>
-  z.string().trim().min(1, `${label} is required`).max(100, `${label} is too long`);
+  z.string({ error: `${label} is required` }).trim().min(1, `${label} is required`).max(100, `${label} is too long`);
 
 export const uuidParam = z.uuid('Invalid id');

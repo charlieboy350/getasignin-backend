@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { ProfileForm } from '../projects/projects.schemas.js';
 
-const text = (label: string, max = 100) => z.string().trim().min(1, `${label} is required`).max(max, `${label} is too long`);
+const text = (label: string, max = 100) => z.string({ error: `${label} is required` }).trim().min(1, `${label} is required`).max(max, `${label} is too long`);
 
 const isRealDate = (value: string) => {
   const date = new Date(`${value}T00:00:00Z`);
@@ -22,19 +22,19 @@ export function profileSchemaFor(form: ProfileForm) {
   if (form.gender) shape.gender = z.enum(['male', 'female', 'other', 'prefer_not_to_say'], 'Choose a gender option');
   if (form.dateOfBirth === 'year') {
     shape.dateOfBirth = z
-      .string()
+      .string({ error: 'Birth year is required' })
       .regex(/^\d{4}$/, 'Enter your birth year like 1995')
       .refine((y) => Number(y) >= 1900 && Number(y) <= currentYear(), 'Enter a valid birth year');
   }
   if (form.dateOfBirth === 'day_month_year') {
     shape.dateOfBirth = z
-      .string()
+      .string({ error: 'Date of birth is required' })
       .regex(/^\d{4}-\d{2}-\d{2}$/, 'Enter your date of birth')
       .refine(isRealDate, 'Enter a valid date of birth');
   }
   if (form.mobileNumber) {
     shape.mobileNumber = z
-      .string()
+      .string({ error: 'Mobile number is required' })
       .transform((v) => v.replace(/[\s()-]/g, ''))
       .pipe(z.string().regex(/^\+[1-9]\d{6,14}$/, 'Enter your mobile number with country code, like +923001234567'));
   }
