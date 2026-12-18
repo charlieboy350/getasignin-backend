@@ -25,6 +25,11 @@ const schema = z.object({
   MAIL_FROM: z.string().default('Get a Signin <no-reply@getasignin.com>'),
   GOOGLE_CLIENT_ID: z.string().optional(),
   GOOGLE_CLIENT_SECRET: z.string().optional(),
+  IPINFO_TOKEN: z.string().optional(),
+  TURNSTILE_SITE_KEY: z.string().optional(),
+  TURNSTILE_SECRET_KEY: z.string().optional(),
+  RECAPTCHA_SITE_KEY: z.string().optional(),
+  RECAPTCHA_SECRET_KEY: z.string().optional(),
   SUPER_ADMIN_EMAILS: csv.transform((emails) => emails.map((email) => email.toLowerCase())),
 });
 

@@ -3,7 +3,8 @@ import { env } from '../../config/env.js';
 import { db } from '../../db/knex.js';
 import { checkSecretKey, randomToken, sha256 } from '../../lib/crypto.js';
 import { badRequest, forbidden, HttpError, notFound, unauthorized } from '../../lib/errors.js';
-import type { IpLocation } from '../../lib/geo.js';
+import { captcha, captchaSiteKey } from '../../lib/captcha.js';
+import { geo, type IpLocation } from '../../lib/geo.js';
 import { sendMail } from '../../lib/mailer.js';
 import { parse } from '../../lib/validate.js';
 import type { Branding, ProfileForm, SigninSettings } from '../projects/projects.schemas.js';
@@ -131,7 +132,7 @@ function publicConfig(app: AppContext) {
       getasignin: true,
       google: app.signin_settings.providers.google && isGoogleConfigured(),
     },
-    captcha: app.signin_settings.captcha,
+    captcha: { provider: app.signin_settings.captcha, siteKey: captchaSiteKey(app.signin_settings.captcha) },
     profileForm: app.profile_form,
   };
 }
@@ -190,8 +191,9 @@ export async function getFlow(flowId: string) {
   return view(flow, app);
 }
 
-export async function sendEmailCode(flowId: string, email: string) {
+export async function sendEmailCode(flowId: string, email: string, captchaToken: string | undefined, client: Client) {
   const { flow, app } = await loadFlow(flowId);
+  await captcha.verify(app.signin_settings.captcha, captchaToken, client.ip);
   if (flow.identity_id && flow.status !== 'consent') throw badRequest('ALREADY_VERIFIED', 'This email is already verified');
   if (flow.codes_sent >= MAX_CODES_SENT) {
     throw new HttpError(429, 'TOO_MANY_CODES', 'Too many codes sent. Please start the sign-in again.');
@@ -366,7 +368,7 @@ function toPublicProfile(user: EndUserRow, form: ProfileForm) {
 async function finish(flow: FlowRow, app: AppContext, user: EndUserRow, isNewUser: boolean, client: Client) {
   const now = new Date();
   const location = {
-    ip: client.location,
+    ip: client.location ?? (await geo.lookup(client.ip)),
     browser: flow.geolocation,
   };
 

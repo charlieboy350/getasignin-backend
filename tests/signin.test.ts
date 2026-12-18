@@ -2,6 +2,7 @@ import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { env } from '../src/config/env.js';
 import { db } from '../src/db/knex.js';
+import { HttpError } from '../src/lib/errors.js';
 import { google } from '../src/modules/signin/google.js';
 import { api, app, auth, createProject, signupAndLogin, tokenFromLastMail } from './helpers.js';
 
@@ -194,5 +195,37 @@ describe('end user sign-in', () => {
     await api().delete(`${users}/${list.body.users[0].id}`).set(auth(project.token)).expect(204);
     const live = await api().get(`${project.base}/apps/live/users`).set(auth(project.token)).expect(200);
     expect(live.body.total).toBe(0);
+  });
+});
+
+describe('captcha and location', () => {
+  it('asks for Turnstile when the project turns it on and adds IP location', async () => {
+    const { captcha } = await import('../src/lib/captcha.js');
+    const { geo } = await import('../src/lib/geo.js');
+    env.TURNSTILE_SITE_KEY = 'site-key';
+    const project = await setupProject('Safe Shop', { name: 'off', gender: false, dateOfBirth: 'off', mobileNumber: false, avatar: false, geolocation: false });
+    await api()
+      .put(`${project.base}/settings/signin`)
+      .set(auth(project.token))
+      .send({ providers: { google: false, github: false, meta: false }, captcha: 'turnstile', twoFactor: 'off', passkeys: false })
+      .expect(200);
+
+    const verify = vi.spyOn(captcha, 'verify').mockImplementation(async (_p, token) => {
+      if (token !== 'good') throw new HttpError(400, 'CAPTCHA_FAILED', 'Captcha check failed');
+    });
+    const lookup = vi.spyOn(geo, 'lookup').mockResolvedValue({ country: 'AE', region: 'Dubai', city: 'Dubai' });
+
+    const b = browser();
+    const start = await b.post('/api/v1/public/flows').send({ publishableKey: project.publishableKey, referrer: REFERRER });
+    expect(start.body.project.captcha).toEqual({ provider: 'turnstile', siteKey: 'site-key' });
+
+    const flow = `/api/v1/public/flows/${start.body.flowId}`;
+    await b.post(`${flow}/email`).send({ email: 'bot@example.com', captchaToken: 'bad' }).expect(400);
+    const sent = await b.post(`${flow}/email`).send({ email: 'human@example.com', captchaToken: 'good' }).expect(200);
+    const done = await b.post(`${flow}/verify`).send({ code: sent.body.sandboxCode }).expect(200);
+    expect(JSON.parse(done.body.redirect.fields.user).signin.location.ip).toMatchObject({ country: 'AE', city: 'Dubai' });
+
+    verify.mockRestore();
+    lookup.mockRestore();
   });
 });

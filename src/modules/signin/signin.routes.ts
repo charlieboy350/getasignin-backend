@@ -55,8 +55,8 @@ signinRoutes.get('/flows/:flowId', async (req, res) => {
 });
 
 signinRoutes.post('/flows/:flowId/email', async (req, res) => {
-  const { email } = parse(z.object({ email: emailSchema }), req.body);
-  res.json(await flows.sendEmailCode(flowId(req), email));
+  const { email, captchaToken } = parse(z.object({ email: emailSchema, captchaToken: z.string().max(4096).optional() }), req.body);
+  res.json(await flows.sendEmailCode(flowId(req), email, captchaToken, client(req)));
 });
 
 signinRoutes.post('/flows/:flowId/verify', async (req, res) => {

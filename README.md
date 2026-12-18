@@ -86,10 +86,10 @@ Every project returns a `formScore` with `security` and `irritation` from 0 to 1
 The hosted sign-in page on getasignin.com drives these public routes (under `/api/v1/public`):
 
 1. `POST /flows` with `publishableKey`, `referrer` (the customer page, must be on the locked domain) and an optional `state`. If the browser already verified its email with Get a Signin, the status is `consent` and the page shows "Continue as ...".
-2. `POST /flows/:id/email`, then `POST /flows/:id/verify` with the code, or `POST /verify-link` with the link token. Or `GET /flows/:id/google` for Google. Sandbox responses include `sandboxCode`, so testing doesn't need an inbox.
+2. `POST /flows/:id/email` (with `captchaToken` when the project turns on Turnstile or reCAPTCHA), then `POST /flows/:id/verify` with the code, or `POST /verify-link` with the link token. Or `GET /flows/:id/google` for Google. Sandbox responses include `sandboxCode`, so testing doesn't need an inbox.
 3. `POST /flows/:id/allow` for the "Continue as" step.
 4. `POST /flows/:id/location` (optional, if the project collects location) and `POST /flows/:id/profile` with the fields the project turned on.
 5. When finished, the response has `redirect: { url, method: "POST", fields: { code, user, state } }`. The page posts those fields to the customer's redirect URL.
 6. The customer's server calls `POST /token` with `Authorization: Bearer sk_...` and `{ code }` to get trusted user data. Codes work once and last 5 minutes.
 
-The data includes the profile, IP, IP location (from CloudFront or Cloudflare headers), browser location if allowed, provider, first sign-up, previous sign-in and sign-in count.
+The data includes the profile, IP, IP location (from ipinfo.io, or CloudFront/Cloudflare headers when present), browser location if allowed, provider, first sign-up, previous sign-in and sign-in count.
