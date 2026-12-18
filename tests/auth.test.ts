@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { api, auth, PASSWORD, signupAndLogin, tokenFromLastMail } from './helpers.js';
+import { api, auth, codeFromLastMail, signupAndLogin, tokenFromLastMail } from './helpers.js';
 
-describe('customer auth', () => {
-  it('signs up, verifies email, logs in and reads /me', async () => {
+describe('customer auth (passwordless)', () => {
+  it('signs up with a code and reads /me', async () => {
     const { token, account } = await signupAndLogin();
     expect(account).toMatchObject({ email: 'naeem@example.com', emailVerified: true, isSuperAdmin: false });
 
@@ -11,31 +11,40 @@ describe('customer auth', () => {
   });
 
   it('returns field errors for a bad signup', async () => {
-    const res = await api()
-      .post('/api/v1/auth/signup')
-      .send({ email: 'not-an-email', password: 'short', firstName: '', lastName: 'X' })
-      .expect(400);
+    const res = await api().post('/api/v1/auth/signup').send({ email: 'not-an-email', firstName: '', lastName: 'X' }).expect(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
     const fields = res.body.error.details.map((d: { field: string }) => d.field);
-    expect(fields).toEqual(expect.arrayContaining(['email', 'password', 'firstName']));
+    expect(fields).toEqual(expect.arrayContaining(['email', 'firstName']));
   });
 
-  it('normalises email case and rejects duplicates', async () => {
-    const body = { email: 'Dup@Example.com', password: PASSWORD, firstName: 'A', lastName: 'B' };
-    await api().post('/api/v1/auth/signup').send(body).expect(201);
-    const res = await api().post('/api/v1/auth/signup').send({ ...body, email: 'dup@example.com' }).expect(409);
+  it('normalises email case and rejects duplicate signups', async () => {
+    await api().post('/api/v1/auth/signup').send({ email: 'Dup@Example.com', firstName: 'A', lastName: 'B' }).expect(201);
+    const res = await api().post('/api/v1/auth/signup').send({ email: 'dup@example.com', firstName: 'A', lastName: 'B' }).expect(409);
     expect(res.body.error.code).toBe('EMAIL_TAKEN');
   });
 
-  it('blocks login until the email is verified', async () => {
-    await api().post('/api/v1/auth/signup').send({ email: 'a@example.com', password: PASSWORD, firstName: 'A', lastName: 'B' });
-    const res = await api().post('/api/v1/auth/login').send({ email: 'a@example.com', password: PASSWORD }).expect(403);
-    expect(res.body.error.code).toBe('EMAIL_NOT_VERIFIED');
+  it('logs in again with a magic link, and the link works once', async () => {
+    await signupAndLogin();
+    await api().post('/api/v1/auth/login').send({ email: 'naeem@example.com' }).expect(200);
+    const token = tokenFromLastMail('naeem@example.com');
+    await api().post('/api/v1/auth/verify-link').send({ token }).expect(200);
+    await api().post('/api/v1/auth/verify-link').send({ token }).expect(400);
   });
 
-  it('rejects a wrong password', async () => {
+  it('does not reveal whether an email has an account', async () => {
+    const res = await api().post('/api/v1/auth/login').send({ email: 'nobody@example.com' }).expect(200);
+    expect(res.body.message).toMatch(/If you have an account/);
+  });
+
+  it('locks the code after 5 wrong tries', async () => {
     await signupAndLogin();
-    await api().post('/api/v1/auth/login').send({ email: 'naeem@example.com', password: 'Wrong1234' }).expect(401);
+    await api().post('/api/v1/auth/login').send({ email: 'naeem@example.com' });
+    const code = codeFromLastMail('naeem@example.com');
+    const wrong = code === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 5; i++) {
+      await api().post('/api/v1/auth/verify-code').send({ email: 'naeem@example.com', code: wrong }).expect(400);
+    }
+    await api().post('/api/v1/auth/verify-code').send({ email: 'naeem@example.com', code }).expect(429);
   });
 
   it('rotates refresh tokens and revokes on logout', async () => {
@@ -45,15 +54,6 @@ describe('customer auth', () => {
 
     await api().post('/api/v1/auth/logout').send({ refreshToken: refreshed.body.refreshToken }).expect(204);
     await api().post('/api/v1/auth/refresh').send({ refreshToken: refreshed.body.refreshToken }).expect(401);
-  });
-
-  it('resets a forgotten password', async () => {
-    await signupAndLogin();
-    await api().post('/api/v1/auth/forgot-password').send({ email: 'naeem@example.com' }).expect(200);
-    const token = tokenFromLastMail('naeem@example.com');
-    await api().post('/api/v1/auth/reset-password').send({ token, password: 'N3wPassword!' }).expect(200);
-    await api().post('/api/v1/auth/reset-password').send({ token, password: 'N3wPassword!' }).expect(400);
-    await api().post('/api/v1/auth/login').send({ email: 'naeem@example.com', password: 'N3wPassword!' }).expect(200);
   });
 
   it('requires a token for protected routes', async () => {

@@ -10,24 +10,23 @@ export const authRoutes = Router();
 
 authRoutes.post('/signup', async (req, res) => {
   const account = await auth.signup(parse(schemas.signupSchema, req.body));
-  res.status(201).json({ account, message: 'Check your inbox to verify your email' });
-});
-
-authRoutes.post('/verify-email', async (req, res) => {
-  const { token } = parse(schemas.tokenSchema, req.body);
-  await auth.verifyEmail(token);
-  res.json({ message: 'Email verified, you can sign in now' });
-});
-
-authRoutes.post('/resend-verification', async (req, res) => {
-  const { email } = parse(schemas.emailOnlySchema, req.body);
-  await auth.resendVerification(email);
-  res.json({ message: 'If that account needs verifying, we sent a new link' });
+  res.status(201).json({ account, message: 'We emailed you a code and a sign-in link' });
 });
 
 authRoutes.post('/login', async (req, res) => {
-  const { email, password } = parse(schemas.loginSchema, req.body);
-  res.json(await auth.login(email, password, clientInfo(req)));
+  const { email } = parse(schemas.emailOnlySchema, req.body);
+  await auth.requestSigninCode(email);
+  res.json({ message: 'If you have an account, we emailed you a code and a sign-in link' });
+});
+
+authRoutes.post('/verify-code', async (req, res) => {
+  const { email, code } = parse(schemas.verifyCodeSchema, req.body);
+  res.json(await auth.verifyCode(email, code, clientInfo(req)));
+});
+
+authRoutes.post('/verify-link', async (req, res) => {
+  const { token } = parse(schemas.tokenSchema, req.body);
+  res.json(await auth.verifyLink(token, clientInfo(req)));
 });
 
 authRoutes.post('/refresh', async (req, res) => {
@@ -41,18 +40,6 @@ authRoutes.post('/logout', async (req, res) => {
   res.status(204).end();
 });
 
-authRoutes.post('/forgot-password', async (req, res) => {
-  const { email } = parse(schemas.emailOnlySchema, req.body);
-  await auth.forgotPassword(email);
-  res.json({ message: 'If an account exists for that email, we sent a reset link' });
-});
-
-authRoutes.post('/reset-password', async (req, res) => {
-  const { token, password } = parse(schemas.resetPasswordSchema, req.body);
-  await auth.resetPassword(token, password);
-  res.json({ message: 'Password updated, please sign in again' });
-});
-
 authRoutes.get('/me', requireAuth, async (req, res) => {
   res.json({ account: await auth.getMe(req.account!.sub) });
 });
@@ -60,10 +47,4 @@ authRoutes.get('/me', requireAuth, async (req, res) => {
 authRoutes.patch('/me', requireAuth, async (req, res) => {
   const input = parse(schemas.updateProfileSchema, req.body);
   res.json({ account: await auth.updateProfile(req.account!.sub, input) });
-});
-
-authRoutes.post('/me/password', requireAuth, async (req, res) => {
-  const { currentPassword, newPassword } = parse(schemas.changePasswordSchema, req.body);
-  await auth.changePassword(req.account!.sub, currentPassword, newPassword);
-  res.json({ message: 'Password changed' });
 });

@@ -18,9 +18,13 @@ const schema = z.object({
   TEST_DATABASE_URL: z.string().optional(),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   APP_URL: z.url().default('http://localhost:3000'),
+  API_URL: z.url().default('http://localhost:4000'),
   CORS_ORIGINS: csv,
-  SMTP_URL: z.string().optional(),
+  MAIL_TRANSPORT: z.enum(['console', 'ses']).default('console'),
+  AWS_REGION: z.string().default('us-east-1'),
   MAIL_FROM: z.string().default('Get a Signin <no-reply@getasignin.com>'),
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
   SUPER_ADMIN_EMAILS: csv.transform((emails) => emails.map((email) => email.toLowerCase())),
 });
 

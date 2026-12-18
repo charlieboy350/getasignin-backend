@@ -1,23 +1,21 @@
+import { randomInt } from 'node:crypto';
 import type { z } from 'zod';
 import { env } from '../../config/env.js';
 import { db } from '../../db/knex.js';
 import { badRequest, conflict, HttpError, notFound, unauthorized } from '../../lib/errors.js';
-import { checkPassword, hashPassword, randomToken, sha256 } from '../../lib/crypto.js';
+import { randomToken, sha256 } from '../../lib/crypto.js';
 import { signAccessToken } from '../../lib/jwt.js';
 import { sendMail } from '../../lib/mailer.js';
 import type { signupSchema, updateProfileSchema } from './auth.schemas.js';
 
-const HOUR = 60 * 60 * 1000;
-const VERIFY_EMAIL_TTL = 24 * HOUR;
-const RESET_PASSWORD_TTL = 1 * HOUR;
-const REFRESH_TOKEN_TTL = 30 * 24 * HOUR;
-
-type TokenType = 'verify_email' | 'reset_password';
+const MINUTE = 60 * 1000;
+const CODE_TTL = 10 * MINUTE;
+const REFRESH_TOKEN_TTL = 30 * 24 * 60 * MINUTE;
+const MAX_CODE_ATTEMPTS = 5;
 
 export interface AccountRow {
   id: string;
   email: string;
-  password_hash: string;
   first_name: string;
   last_name: string;
   is_super_admin: boolean;
@@ -42,75 +40,94 @@ export const toPublicAccount = (account: AccountRow) => ({
   createdAt: account.created_at,
 });
 
-const findAccountByEmail = (email: string) =>
-  db<AccountRow>('accounts').where({ email }).first();
+const findAccountByEmail = (email: string) => db<AccountRow>('accounts').where({ email }).first();
 
 export const findAccountById = (id: string) => db<AccountRow>('accounts').where({ id }).first();
 
-async function createAccountToken(accountId: string, type: TokenType, ttl: number) {
-  const token = randomToken();
-  await db('account_tokens').where({ account_id: accountId, type }).whereNull('used_at').delete();
-  await db('account_tokens').insert({
-    account_id: accountId,
-    type,
-    token_hash: sha256(token),
-    expires_at: new Date(Date.now() + ttl),
-  });
-  return token;
-}
+const codeHash = (accountId: string, code: string) => sha256(`${accountId}:${code}`);
 
-async function useAccountToken(token: string, type: TokenType) {
-  const row = await db('account_tokens')
-    .where({ token_hash: sha256(token), type })
-    .whereNull('used_at')
-    .where('expires_at', '>', new Date())
-    .first();
-  if (!row) throw badRequest('INVALID_TOKEN', 'This link is invalid or has expired');
+// Emails a 6-digit code and a magic link together. Either one signs the customer in.
+async function sendSigninEmail(account: AccountRow, isSignup: boolean) {
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  const link = randomToken();
+  const expires_at = new Date(Date.now() + CODE_TTL);
 
-  await db('account_tokens').where({ id: row.id }).update({ used_at: new Date() });
-  return row.account_id as string;
-}
+  await db('account_tokens').where({ account_id: account.id }).whereNull('used_at').delete();
+  await db('account_tokens').insert([
+    { account_id: account.id, type: 'login_code', token_hash: codeHash(account.id, code), expires_at },
+    { account_id: account.id, type: 'login_link', token_hash: sha256(link), expires_at },
+  ]);
 
-async function sendVerificationEmail(account: AccountRow) {
-  const token = await createAccountToken(account.id, 'verify_email', VERIFY_EMAIL_TTL);
   await sendMail({
     to: account.email,
-    subject: 'Verify your email for Get a Signin',
-    text: `Hi ${account.first_name},\n\nConfirm your email by opening this link:\n${env.APP_URL}/verify-email?token=${token}\n\nThe link expires in 24 hours.`,
+    subject: `${code} is your Get a Signin ${isSignup ? 'verification' : 'sign-in'} code`,
+    text: `Hi ${account.first_name},\n\nYour code is ${code}\n\nOr sign in with one click:\n${env.APP_URL}/auth/verify?token=${link}\n\nThe code expires in 10 minutes. If this wasn't you, you can ignore this email.`,
   });
 }
 
 export async function signup(input: z.infer<typeof signupSchema>) {
   if (await findAccountByEmail(input.email)) {
-    throw conflict('EMAIL_TAKEN', 'An account with this email already exists');
+    throw conflict('EMAIL_TAKEN', 'An account with this email already exists. Sign in instead.');
   }
 
   const [account] = await db<AccountRow>('accounts')
     .insert({
       email: input.email,
-      password_hash: await hashPassword(input.password),
       first_name: input.firstName,
       last_name: input.lastName,
       is_super_admin: env.SUPER_ADMIN_EMAILS.includes(input.email),
     })
     .returning('*');
 
-  await sendVerificationEmail(account);
+  await sendSigninEmail(account, true);
   return toPublicAccount(account);
 }
 
-export async function verifyEmail(token: string) {
-  const accountId = await useAccountToken(token, 'verify_email');
-  await db('accounts')
-    .where({ id: accountId })
-    .whereNull('email_verified_at')
-    .update({ email_verified_at: new Date(), updated_at: new Date() });
-}
-
-export async function resendVerification(email: string) {
+export async function requestSigninCode(email: string) {
   const account = await findAccountByEmail(email);
   // Same answer whether or not the account exists, so emails can't be probed.
-  if (account && !account.email_verified_at) await sendVerificationEmail(account);
+  if (account) await sendSigninEmail(account, false);
+}
+
+export async function verifyCode(email: string, code: string, client: ClientInfo) {
+  const account = await findAccountByEmail(email);
+  const row =
+    account &&
+    (await db('account_tokens')
+      .where({ account_id: account.id, type: 'login_code' })
+      .whereNull('used_at')
+      .where('expires_at', '>', new Date())
+      .first());
+  if (!account || !row) throw badRequest('CODE_EXPIRED', 'This code has expired, ask for a new one');
+  if (row.attempts >= MAX_CODE_ATTEMPTS) throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Too many wrong codes. Ask for a new one.');
+
+  if (row.token_hash !== codeHash(account.id, code)) {
+    await db('account_tokens').where({ id: row.id }).increment('attempts', 1);
+    throw badRequest('WRONG_CODE', 'That code is not right');
+  }
+  return completeSignin(account, client);
+}
+
+export async function verifyLink(token: string, client: ClientInfo) {
+  const row = await db('account_tokens')
+    .where({ token_hash: sha256(token), type: 'login_link' })
+    .whereNull('used_at')
+    .where('expires_at', '>', new Date())
+    .first();
+  if (!row) throw badRequest('INVALID_TOKEN', 'This link is invalid or has expired');
+
+  const account = await findAccountById(row.account_id);
+  if (!account) throw badRequest('INVALID_TOKEN', 'This link is invalid or has expired');
+  return completeSignin(account, client);
+}
+
+async function completeSignin(account: AccountRow, client: ClientInfo) {
+  await db('account_tokens').where({ account_id: account.id }).whereNull('used_at').update({ used_at: new Date() });
+  const [updated] = await db<AccountRow>('accounts')
+    .where({ id: account.id })
+    .update({ email_verified_at: account.email_verified_at ?? new Date(), last_login_at: new Date() })
+    .returning('*');
+  return createSession(updated, client);
 }
 
 async function createSession(account: AccountRow, client: ClientInfo) {
@@ -130,19 +147,6 @@ async function createSession(account: AccountRow, client: ClientInfo) {
   });
 
   return { accessToken, refreshToken, account: toPublicAccount(account) };
-}
-
-export async function login(email: string, password: string, client: ClientInfo) {
-  const account = await findAccountByEmail(email);
-  if (!account || !(await checkPassword(password, account.password_hash))) {
-    throw unauthorized('Email or password is incorrect');
-  }
-  if (!account.email_verified_at) {
-    throw new HttpError(403, 'EMAIL_NOT_VERIFIED', 'Please verify your email before signing in');
-  }
-
-  await db('accounts').where({ id: account.id }).update({ last_login_at: new Date() });
-  return createSession(account, client);
 }
 
 export async function refresh(refreshToken: string, client: ClientInfo) {
@@ -168,26 +172,6 @@ export async function logout(refreshToken: string) {
     .update({ revoked_at: new Date() });
 }
 
-export async function forgotPassword(email: string) {
-  const account = await findAccountByEmail(email);
-  if (!account) return;
-
-  const token = await createAccountToken(account.id, 'reset_password', RESET_PASSWORD_TTL);
-  await sendMail({
-    to: account.email,
-    subject: 'Reset your Get a Signin password',
-    text: `Hi ${account.first_name},\n\nReset your password with this link:\n${env.APP_URL}/reset-password?token=${token}\n\nThe link expires in 1 hour. If you didn't ask for this, you can ignore this email.`,
-  });
-}
-
-export async function resetPassword(token: string, password: string) {
-  const accountId = await useAccountToken(token, 'reset_password');
-  await db('accounts')
-    .where({ id: accountId })
-    .update({ password_hash: await hashPassword(password), updated_at: new Date() });
-  await db('sessions').where({ account_id: accountId }).whereNull('revoked_at').update({ revoked_at: new Date() });
-}
-
 export async function getMe(accountId: string) {
   const account = await findAccountById(accountId);
   if (!account) throw notFound('Account not found');
@@ -205,15 +189,4 @@ export async function updateProfile(accountId: string, input: z.infer<typeof upd
     .returning('*');
   if (!account) throw notFound('Account not found');
   return toPublicAccount(account);
-}
-
-export async function changePassword(accountId: string, currentPassword: string, newPassword: string) {
-  const account = await findAccountById(accountId);
-  if (!account) throw notFound('Account not found');
-  if (!(await checkPassword(currentPassword, account.password_hash))) {
-    throw badRequest('WRONG_PASSWORD', 'Current password is incorrect');
-  }
-  await db('accounts')
-    .where({ id: accountId })
-    .update({ password_hash: await hashPassword(newPassword), updated_at: new Date() });
 }

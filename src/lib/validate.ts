@@ -19,14 +19,6 @@ export const emailSchema = z
   .toLowerCase()
   .pipe(z.email('Enter a valid email address').max(254));
 
-export const passwordSchema = z
-  .string()
-  .min(8, 'Password must be at least 8 characters')
-  .max(128, 'Password must be at most 128 characters')
-  .regex(/[a-z]/, 'Password needs a lowercase letter')
-  .regex(/[A-Z]/, 'Password needs an uppercase letter')
-  .regex(/[0-9]/, 'Password needs a number');
-
 export const nameSchema = (label: string) =>
   z.string().trim().min(1, `${label} is required`).max(100, `${label} is too long`);
 

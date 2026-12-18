@@ -8,7 +8,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   outbox.length = 0;
-  await db.raw('TRUNCATE accounts, projects RESTART IDENTITY CASCADE');
+  await db.raw('TRUNCATE accounts, projects, identities RESTART IDENTITY CASCADE');
 });
 
 afterAll(async () => {

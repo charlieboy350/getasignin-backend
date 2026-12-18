@@ -4,7 +4,6 @@ export async function up(knex: Knex) {
   await knex.schema.createTable('accounts', (table) => {
     table.uuid('id').primary().defaultTo(knex.fn.uuid());
     table.string('email', 254).notNullable().unique();
-    table.string('password_hash').notNullable();
     table.string('first_name', 100).notNullable();
     table.string('last_name', 100).notNullable();
     table.boolean('is_super_admin').notNullable().defaultTo(false);
@@ -13,12 +12,13 @@ export async function up(knex: Knex) {
     table.timestamps(true, true);
   });
 
-  // One-time tokens for email verification and password resets. Only the hash is stored.
+  // Passwordless sign-in: a 6-digit code and a magic link are emailed together. Only hashes are stored.
   await knex.schema.createTable('account_tokens', (table) => {
     table.uuid('id').primary().defaultTo(knex.fn.uuid());
     table.uuid('account_id').notNullable().references('accounts.id').onDelete('CASCADE');
-    table.enu('type', ['verify_email', 'reset_password'], { useNative: true, enumName: 'account_token_type' }).notNullable();
+    table.enu('type', ['login_code', 'login_link'], { useNative: true, enumName: 'account_token_type' }).notNullable();
     table.string('token_hash', 64).notNullable().unique();
+    table.integer('attempts').notNullable().defaultTo(0);
     table.timestamp('expires_at', { useTz: true }).notNullable();
     table.timestamp('used_at', { useTz: true });
     table.timestamp('created_at', { useTz: true }).notNullable().defaultTo(knex.fn.now());

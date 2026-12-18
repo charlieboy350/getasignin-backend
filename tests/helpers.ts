@@ -6,7 +6,12 @@ import { outbox } from '../src/lib/mailer.js';
 export const app = createApp();
 export const api = () => request(app);
 
-export const PASSWORD = 'Str0ngPassword';
+export function codeFromLastMail(to: string) {
+  const mail = [...outbox].reverse().find((m) => m.to === to);
+  const code = mail?.text.match(/\b(\d{6})\b/)?.[1];
+  if (!code) throw new Error(`No code mail for ${to}`);
+  return code;
+}
 
 export function tokenFromLastMail(to: string) {
   const mail = [...outbox].reverse().find((m) => m.to === to);
@@ -16,9 +21,8 @@ export function tokenFromLastMail(to: string) {
 }
 
 export async function signupAndLogin(email = 'naeem@example.com', firstName = 'Naeem') {
-  await api().post('/api/v1/auth/signup').send({ email, password: PASSWORD, firstName, lastName: 'Test' }).expect(201);
-  await api().post('/api/v1/auth/verify-email').send({ token: tokenFromLastMail(email) }).expect(200);
-  const res = await api().post('/api/v1/auth/login').send({ email, password: PASSWORD }).expect(200);
+  await api().post('/api/v1/auth/signup').send({ email, firstName, lastName: 'Test' }).expect(201);
+  const res = await api().post('/api/v1/auth/verify-code').send({ email, code: codeFromLastMail(email) }).expect(200);
   expect(res.body.accessToken).toBeTypeOf('string');
   return { token: res.body.accessToken as string, refreshToken: res.body.refreshToken as string, account: res.body.account };
 }
